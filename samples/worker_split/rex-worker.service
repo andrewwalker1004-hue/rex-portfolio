@@ -1,0 +1,43 @@
+# REX-483: Rex's background-job process (python-backend/worker.py).
+#
+# rex.service (gunicorn) serves HTTP with REX_ROLE=web (set by the drop-in
+# rex.service.d/40-role.conf); this unit runs the scheduler's heavy jobs with
+# REX_ROLE=worker. They share only jarvis.db (SQLite WAL).
+#
+# PartOf=rex.service: stopping or restarting rex (deploy scripts, the
+# tech-ops helper) stops/restarts this too. rex.service Wants= this unit, so
+# starting rex starts it.
+#
+# Rollback to the single-process setup:
+#   rm /etc/systemd/system/rex.service.d/40-role.conf
+#   systemctl disable --now rex-worker && systemctl daemon-reload && systemctl restart rex
+
+[Unit]
+Description=Rex background worker
+After=network.target rex.service
+PartOf=rex.service
+
+[Service]
+User=rexsvc
+Group=rexsvc
+WorkingDirectory=/srv/rex/python-backend
+Environment=REX_ROLE=worker
+Environment=PYTHONUNBUFFERED=1
+# Same extra environment rex.service gets from its drop-ins.
+EnvironmentFile=-/etc/rex/tts.env
+EnvironmentFile=-/etc/rex/tradingview-market.env
+# Let rex.service finish creating/migrating the schema first.
+ExecStartPre=/bin/sleep 10
+ExecStart=/srv/rex/python-backend/.venv/bin/python worker.py
+Restart=always
+RestartSec=5
+# Like rex.service's 30-keep-studio-jobs.conf: on restart only the worker
+# itself is stopped, so a long render it started can finish.
+KillMode=process
+TimeoutStopSec=30
+NoNewPrivileges=true
+StandardOutput=append:/tmp/rex-worker.log
+StandardError=append:/tmp/rex-worker.log
+
+[Install]
+WantedBy=rex.service
